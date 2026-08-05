@@ -1,0 +1,141 @@
+# V-STAR 상위 소프트웨어 — 온프레미스 배포
+#
+# 원칙 II: 이 스택 전체가 죽어도 설비는 계속 돈다.
+#   - Edge Gateway는 로컬 스필 버퍼를 갖는다 (영속 볼륨 필수)
+#   - 예측 서비스가 죽어도 MES Core와 대시보드는 동작한다
+#   - LLM이 없어도 진단 카드의 수치와 근거는 그대로 나간다
+#
+# 공장망은 폐쇄망 전제다. 외부 의존은 LLM 호출 하나뿐이고 그것도 선택 사항이다.
+
+services:
+  postgres:
+    image: timescale/timescaledb-ha:pg16
+    environment:
+      POSTGRES_DB: vstar
+      POSTGRES_USER: vstar
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-vstar}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vstar -d vstar"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  redpanda:
+    # ZooKeeper 없는 단일 바이너리. 공장 온프레미스 운영이 훨씬 단순하다 (ADR-006).
+    image: redpandadata/redpanda:v24.1.9
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda:9092
+    volumes:
+      - rpdata:/var/lib/redpanda/data
+    ports: ["9092:9092", "9644:9644"]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 10s
+      retries: 12
+    restart: unless-stopped
+
+  plc-simulator:
+    # 실설비 없이 Phase 1~4를 전부 검증한다.
+    # 실설비 연결 시에는 이 서비스를 내리고 OPCUA_ENDPOINT만 바꾼다.
+    build: ./tools/plc-simulator
+    command: ["python", "simulator.py", "--tact", "5400"]
+    ports: ["4840:4840", "4841:4841"]
+    restart: unless-stopped
+
+  edge-gateway:
+    build: ./edge-gateway
+    environment:
+      OPCUA_ENDPOINT: ${OPCUA_ENDPOINT:-opc.tcp://plc-simulator:4840/vstar/}
+      OPCUA_SECURITY: ${OPCUA_SECURITY:-None}
+      OPCUA_USER: ${OPCUA_USER:-}
+      OPCUA_PASSWORD: ${OPCUA_PASSWORD:-}
+      KAFKA_BOOTSTRAP: redpanda:9092
+      SPILL_DIR: /var/spill
+      JAVA_OPTS: "-Xms256m -Xmx1g"
+    volumes:
+      - spill:/var/spill      # ★ 영속 필수. 미전송 계측이 여기 남는다.
+    ports: ["8081:8081"]
+    depends_on:
+      redpanda: { condition: service_healthy }
+    restart: unless-stopped
+    # 실설비 연결 시 설비 네트워크 접근이 필요하면 아래를 사용
+    # network_mode: host
+
+  mes-core:
+    build: ./mes-core
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/vstar
+      SPRING_DATASOURCE_USERNAME: vstar
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-vstar}
+      KAFKA_BOOTSTRAP: redpanda:9092
+      EDGE_GATEWAY_URL: http://edge-gateway:8081
+      SAT_THRESHOLD_PCT: ${SAT_THRESHOLD_PCT:-98.7}
+      SAT_THRESHOLD_APPLIES_TO: ${SAT_THRESHOLD_APPLIES_TO:-AVAILABILITY}
+      SAT_WARMUP_EXCLUDE_MINUTES: ${SAT_WARMUP_EXCLUDE_MINUTES:-30}
+      SAT_EXCLUDE_CATEGORIES: ${SAT_EXCLUDE_CATEGORIES:-UTILITY,CHANGEOVER,PM}
+      JAVA_OPTS: "-Xms512m -Xmx2g -XX:+UseZGC"
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+    restart: unless-stopped
+
+  prediction:
+    build: ./prediction-service
+    environment:
+      VSTAR_DSN: postgresql://vstar:${DB_PASSWORD:-vstar}@postgres:5432/vstar
+      VSTAR_EMBED_MODEL: ${VSTAR_EMBED_MODEL:-jhgan/ko-sroberta-multitask}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      VSTAR_LLM_MODEL: ${VSTAR_LLM_MODEL:-claude-sonnet-4-6}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+    volumes:
+      - models:/models              # 폐쇄망: 임베딩 모델 사전 다운로드 후 마운트
+      - ./db/seed:/app/seed:ro      # RAG 지식 인덱스 원천
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  dashboard:
+    build: ./dashboard
+    environment:
+      MES_API: http://mes-core:8080
+      PREDICTION_API: http://prediction:8000
+    ports: ["3000:3000"]
+    depends_on: [mes-core, prediction]
+    restart: unless-stopped
+
+  grafana:
+    # 커스텀 대시보드와 병행한다 (ADR-012).
+    # 설비 담당자가 직접 쿼리를 만들 창구가 없으면 모든 조회가 개발 티켓이 된다.
+    image: grafana/grafana:11.1.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana:/var/lib/grafana
+    ports: ["3001:3000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  rpdata:
+  spill:
+  models:
+  grafana:

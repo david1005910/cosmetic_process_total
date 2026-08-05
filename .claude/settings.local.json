@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir -p edge-gateway/src/main/java/kr/bruin/vstar/edge/{config,collector,publisher,buffer,domain})",
+      "Bash(mkdir -p mes-core/src/main/java/kr/bruin/vstar/mes/{config,domain,service,api,ingest,repository})",
+      "Bash(mkdir -p prediction-service/app/{models,training,api})",
+      "Bash(mkdir -p dashboard/app/{components,api,lib})",
+      "Bash(mkdir -p db/{migrations,seed})",
+      "Bash(mkdir -p tools/plc-simulator)",
+      "Bash(mkdir -p scripts)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}
