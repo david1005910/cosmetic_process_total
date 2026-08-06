@@ -78,7 +78,9 @@ services:
   mes-core:
     build: ./mes-core
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/vstar
+      # stringtype=unspecified — required for the jsonb columns; without it the
+      # driver binds JSON as varchar and PostgreSQL refuses the implicit cast.
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/vstar?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: vstar
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-vstar}
       KAFKA_BOOTSTRAP: redpanda:9092
@@ -87,6 +89,14 @@ services:
       SAT_THRESHOLD_APPLIES_TO: ${SAT_THRESHOLD_APPLIES_TO:-AVAILABILITY}
       SAT_WARMUP_EXCLUDE_MINUTES: ${SAT_WARMUP_EXCLUDE_MINUTES:-30}
       SAT_EXCLUDE_CATEGORIES: ${SAT_EXCLUDE_CATEGORIES:-UTILITY,CHANGEOVER,PM}
+      # 젖음성 모델 파라미터. .env에 정의되어 있으면서도 지금까지 어떤 컨테이너에도
+      # 전달되지 않아, 캘리브레이션 결과를 넣어도 반영될 경로가 없었다.
+      WETTABILITY_THETA_INFINITY: ${WETTABILITY_THETA_INFINITY:-65.0}
+      WETTABILITY_TAU: ${WETTABILITY_TAU:-3600000}
+      WETTABILITY_DOSE_A: ${WETTABILITY_DOSE_A:-55.0}
+      WETTABILITY_DOSE_B: ${WETTABILITY_DOSE_B:-8.0}
+      WETTABILITY_DOSE_C: ${WETTABILITY_DOSE_C:-100.0}
+      WETTABILITY_THRESHOLD_ANGLE: ${WETTABILITY_THRESHOLD_ANGLE:-50.0}
       JAVA_OPTS: "-Xms512m -Xmx2g -XX:+UseZGC"
     ports: ["8080:8080"]
     depends_on:

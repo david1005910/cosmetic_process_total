@@ -1,0 +1,113 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redpanda-pvc
+  namespace: vstar-mes
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: standard
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redpanda
+  namespace: vstar-mes
+spec:
+  serviceName: redpanda
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redpanda
+  template:
+    metadata:
+      labels:
+        app: redpanda
+    spec:
+      containers:
+      - name: redpanda
+        image: redpandadata/redpanda:v24.1.9
+        command:
+        - redpanda
+        - start
+        - --overprovisioned
+        - --smp=2
+        - --memory=2G
+        - --reserve-memory=0M
+        - --node-id=0
+        - --check=false
+        - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+        - --advertise-kafka-addr=PLAINTEXT://redpanda:9092
+        ports:
+        - containerPort: 9092
+          name: kafka
+        - containerPort: 9644
+          name: admin
+        volumeMounts:
+        - name: redpanda-storage
+          mountPath: /var/lib/redpanda/data
+        resources:
+          requests:
+            memory: "2Gi"
+            cpu: "1000m"
+          limits:
+            memory: "3Gi"
+            cpu: "2000m"
+        livenessProbe:
+          exec:
+            command:
+            - rpk
+            - cluster
+            - health
+          initialDelaySeconds: 30
+          periodSeconds: 10
+      volumes:
+      - name: redpanda-storage
+        persistentVolumeClaim:
+          claimName: redpanda-pvc
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redpanda
+  namespace: vstar-mes
+spec:
+  selector:
+    app: redpanda
+  ports:
+  - name: kafka
+    port: 9092
+    targetPort: 9092
+  - name: admin
+    port: 9644
+    targetPort: 9644
+  type: ClusterIP
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: create-topics
+  namespace: vstar-mes
+spec:
+  template:
+    spec:
+      containers:
+      - name: rpk
+        image: redpandadata/redpanda:v24.1.9
+        command:
+        - sh
+        - -c
+        - |
+          sleep 30
+          rpk topic create vstar.unit.snapshot --brokers redpanda:9092 --partitions 3 --replicas 1
+          rpk topic create vstar.tag.samples --brokers redpanda:9092 --partitions 3 --replicas 1
+          rpk topic create vstar.events --brokers redpanda:9092 --partitions 3 --replicas 1
+          rpk topic create vstar.alarms --brokers redpanda:9092 --partitions 1 --replicas 1
+          rpk topic list --brokers redpanda:9092
+      restartPolicy: OnFailure

@@ -175,6 +175,21 @@ public class TagCatalog {
             "ISO8601",
             true
         ));
+
+        // Which of the five lanes the indexed unit is on. Only the PLC knows:
+        // all five nozzles fire on every index, so the volumes cannot reveal it.
+        // Without this tag the upper software has to guess, every measurement
+        // lands on one channel, and per-channel control charts become
+        // meaningless. Critical for principle VI.
+        TAGS.put("ST05.ActiveChannel", new TagDefinition(
+            "ns=2;s=ST05.ActiveChannel",
+            "ST05 Active Channel",
+            TagType.ANALOG,
+            UpdateMode.UNIT_TRIGGERED,
+            0,
+            "channel",
+            true
+        ));
         
         for (int ch = 1; ch <= 5; ch++) {
             TAGS.put("ST05.Ch" + ch + ".PumpVolume", new TagDefinition(

@@ -33,6 +33,17 @@ public class SatAndSpcService {
     
     @Value("${sat.exclude.categories:UTILITY,CHANGEOVER,PM}")
     private List<String> excludeCategories;
+
+    /**
+     * Contractual takt in milliseconds — the denominator of the performance rate.
+     *
+     * Not a literal in the formula: Constitution VIII requires the SAT formula to
+     * live in configuration so that a judgment can be reproduced, and the takt
+     * itself is still contractually open (6.0 s leaves 0 % margin against
+     * 600 ea/hr, so 5.4-5.5 s is the working design value pending agreement).
+     */
+    @Value("${sat.contract.tact-ms:5400}")
+    private double contractTactMs;
     
     @Transactional
     public SatEvaluation evaluate(Instant from, Instant to, String evaluatedBy) {
@@ -51,10 +62,10 @@ public class SatAndSpcService {
         // Calculate excluded time
         long excludedSeconds = downtimeEvents.stream()
             .filter(e -> excludeCategories.contains(e.getCategory()))
-            .mapToLong(ProductionEvent::getDurationSeconds)
+            .mapToLong(ProductionEvent::durationSecondsOrZero)
             .sum();
-        
-        long availableSeconds = totalSeconds - excludedSeconds;
+
+        long availableSeconds = Math.max(0, totalSeconds - excludedSeconds);
         
         // Get production data
         List<CartridgeUnit> units = unitRepository.findByPeriod(effectiveFrom, to);
@@ -67,15 +78,24 @@ public class SatAndSpcService {
         // Calculate actual production time
         long productionSeconds = calculateProductionTime(units);
         
-        // Calculate metrics
-        double availabilityPct = (double) productionSeconds / availableSeconds * 100;
-        
+        // Calculate metrics.
+        // Every rate guards its denominator: a window with no available time or
+        // no units is a legitimate outcome (line down, warm-up swallowed the
+        // whole window), and it must produce an honest 0 rather than NaN. A NaN
+        // here would propagate into the persisted snapshot and make the judgment
+        // unexplainable at audit.
+        double availabilityPct = availableSeconds > 0
+            ? (double) productionSeconds / availableSeconds * 100
+            : 0;
+
         // Performance based on takt time
-        double targetUnits = availableSeconds / 5.4; // 5.4s target takt
-        double performancePct = Math.min(100.0, totalUnitsProduced / targetUnits * 100);
-        
+        double targetUnits = availableSeconds / (contractTactMs / 1000.0);
+        double performancePct = targetUnits > 0
+            ? Math.min(100.0, totalUnitsProduced / targetUnits * 100)
+            : 0;
+
         // Quality
-        double qualityPct = totalUnitsProduced > 0 ? 
+        double qualityPct = totalUnitsProduced > 0 ?
             (double) goodUnitsProduced / totalUnitsProduced * 100 : 0;
         
         // OEE
@@ -113,8 +133,13 @@ public class SatAndSpcService {
         
         satRepository.save(evaluation);
         
-        log.info("SAT Evaluation: {} - A:{:.1f}% P:{:.1f}% Q:{:.1f}% OEE:{:.1f}%",
-            result, availabilityPct, performancePct, qualityPct, oeePct);
+        log.info("SAT Evaluation: {} - A:{}% P:{}% Q:{}% OEE:{}% (judged on {} vs {}%)",
+            result,
+            String.format("%.1f", availabilityPct),
+            String.format("%.1f", performancePct),
+            String.format("%.1f", qualityPct),
+            String.format("%.1f", oeePct),
+            satAppliesTo, satThresholdPct);
         
         return evaluation;
     }
@@ -155,19 +180,34 @@ public class SatAndSpcService {
     }
     
     public ChannelSpcData calculateSpc(int channel, int hours) {
-        Instant since = Instant.now().minus(Duration.ofHours(hours));
-        
+        Instant now = Instant.now();
+        return calculateSpc(channel, now.minus(Duration.ofHours(hours)), now);
+    }
+
+    /**
+     * Control-chart statistics for one channel over an explicit window.
+     *
+     * The explicit-window form is the primitive; the "last N hours" form is a
+     * convenience over it. Callers that also render the underlying series must
+     * use this one, otherwise the limits are computed over a slightly different
+     * window than the points drawn against them.
+     */
+    public ChannelSpcData calculateSpc(int channel, Instant from, Instant to) {
         List<DispenseMeasurement> measurements = dispenseRepository
-            .findByChannelAndPeriod(channel, since, Instant.now());
-        
-        if (measurements.isEmpty()) {
-            return new ChannelSpcData(channel, 0, 0, 0, 0, 0, List.of());
-        }
-        
-        // Calculate statistics
+            .findByChannelAndPeriod(channel, from, to);
+
+        // Rows whose pump volume never arrived carry no signal for a control
+        // chart; including them as 0.0 would drag the mean and fabricate an
+        // out-of-control point.
         double[] pumpValues = measurements.stream()
-            .mapToDouble(DispenseMeasurement::getPumpMl)
+            .map(DispenseMeasurement::getPumpMl)
+            .filter(Objects::nonNull)
+            .mapToDouble(Double::doubleValue)
             .toArray();
+
+        if (pumpValues.length == 0) {
+            return new ChannelSpcData(channel, 0, 0, 0, 0, 0, List.of(), 0);
+        }
         
         double mean = Arrays.stream(pumpValues).average().orElse(0);
         double stdDev = calculateStdDev(pumpValues, mean);
@@ -193,7 +233,7 @@ public class SatAndSpcService {
             stdDev,
             ucl,
             lcl,
-            measurements.size(),
+            pumpValues.length,
             oocIndices,
             drift
         );
@@ -209,8 +249,9 @@ public class SatAndSpcService {
             
             List<Double> values = measurements.stream()
                 .map(DispenseMeasurement::getPumpMl)
+                .filter(Objects::nonNull)
                 .collect(Collectors.toList());
-            
+
             channelData.put(ch, values);
         }
         
@@ -250,19 +291,24 @@ public class SatAndSpcService {
         
         int dfb = channelData.size() - 1;
         int dfw = totalN - channelData.size();
-        
-        double msb = ssb / dfb;
-        double msw = ssw / dfw;
-        double fStat = msb / msw;
-        
+
         // Critical value for α=0.05, df=(4, large)
         double fCritical = 2.37;
-        boolean significant = fStat > fCritical;
-        
+
+        // Not enough samples to partition variance at all. Report that plainly
+        // instead of an Infinity or NaN F-statistic: a nonsense number here
+        // would read on the dashboard as "the channels differ significantly",
+        // which is the opposite of what no data means.
+        boolean computable = dfb > 0 && dfw > 0 && ssw > 0;
+        double fStat = computable ? (ssb / dfb) / (ssw / dfw) : 0.0;
+        boolean significant = computable && fStat > fCritical;
+
         return Map.of(
             "f_statistic", fStat,
             "f_critical", fCritical,
             "significant", significant,
+            "computable", computable,
+            "sample_count", totalN,
             "grand_mean", grandMean,
             "channel_means", channelData.entrySet().stream()
                 .collect(Collectors.toMap(

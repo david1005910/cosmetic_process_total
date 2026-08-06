@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: plc-simulator
+  namespace: vstar-mes
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: plc-simulator
+  template:
+    metadata:
+      labels:
+        app: plc-simulator
+    spec:
+      containers:
+      - name: plc-simulator
+        image: ghcr.io/david1005910/cosmetic_process_total/plc-simulator:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 4840
+          name: opcua
+        env:
+        - name: SCENARIO
+          value: "NORMAL"
+        - name: BATCH_SIZE
+          value: "1000"
+        - name: DEFECT_RATE
+          value: "0.02"
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "200m"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: plc-simulator
+  namespace: vstar-mes
+spec:
+  selector:
+    app: plc-simulator
+  ports:
+  - port: 4840
+    targetPort: 4840
+  type: ClusterIP

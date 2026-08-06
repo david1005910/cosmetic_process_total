@@ -3,7 +3,7 @@ package kr.bruin.vstar.mes.domain;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
-import javax.persistence.*;
+import jakarta.persistence.*;
 import java.time.Instant;
 
 @Entity
@@ -30,13 +30,13 @@ public class DispenseMeasurement {
     @Column(name = "station", length = 10)
     private String station = "ST05";
     
-    @Column(name = "target_ml", nullable = false, precision = 5, scale = 2)
+    @Column(name = "target_ml", nullable = false)
     private Double targetMl;
     
-    @Column(name = "pump_ml", precision = 5, scale = 2)
+    @Column(name = "pump_ml")
     private Double pumpMl;
     
-    @Column(name = "vision_ml", precision = 5, scale = 2)
+    @Column(name = "vision_ml")
     private Double visionMl;
     
     @Column(name = "entry_timestamp")
@@ -45,13 +45,13 @@ public class DispenseMeasurement {
     @Column(name = "plasma_to_dispense_ms")
     private Integer plasmaToDispenseMs;
     
-    @Column(name = "wettability_angle_deg", precision = 5, scale = 2)
+    @Column(name = "wettability_angle_deg")
     private Double wettabilityAngleDeg;
     
     @Column(name = "wettability_risk_flag")
     private Boolean wettabilityRiskFlag = false;
     
-    @Column(name = "temperature_c", precision = 5, scale = 2)
+    @Column(name = "temperature_c")
     private Double temperatureC;
     
     @Column(name = "measured_at", nullable = false)

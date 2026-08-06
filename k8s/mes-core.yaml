@@ -1,0 +1,114 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mes-core-config
+  namespace: vstar-mes
+data:
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/vstar"
+  SPRING_DATASOURCE_USERNAME: "vstar"
+  KAFKA_BOOTSTRAP: "redpanda:9092"
+  EDGE_GATEWAY_URL: "http://edge-gateway:8081"
+  SAT_THRESHOLD_PCT: "98.7"
+  SAT_THRESHOLD_APPLIES_TO: "AVAILABILITY"
+  SAT_WARMUP_EXCLUDE_MINUTES: "30"
+  SAT_EXCLUDE_CATEGORIES: "UTILITY,CHANGEOVER,PM"
+  JAVA_OPTS: "-Xms512m -Xmx2g -XX:+UseZGC"
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mes-core-secret
+  namespace: vstar-mes
+type: Opaque
+data:
+  SPRING_DATASOURCE_PASSWORD: dnN0YXI= # vstar in base64
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mes-core
+  namespace: vstar-mes
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: mes-core
+  template:
+    metadata:
+      labels:
+        app: mes-core
+    spec:
+      containers:
+      - name: mes-core
+        image: ghcr.io/david1005910/cosmetic_process_total/mes-core:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8080
+          name: http
+        envFrom:
+        - configMapRef:
+            name: mes-core-config
+        - secretRef:
+            name: mes-core-secret
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /actuator/health
+            port: 8080
+          initialDelaySeconds: 90
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /actuator/health/readiness
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 5
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mes-core
+  namespace: vstar-mes
+spec:
+  selector:
+    app: mes-core
+  ports:
+  - port: 8080
+    targetPort: 8080
+  type: ClusterIP
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: mes-core-hpa
+  namespace: vstar-mes
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: mes-core
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80

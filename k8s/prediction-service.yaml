@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prediction-config
+  namespace: vstar-mes
+data:
+  VSTAR_DSN: "postgresql://vstar:vstar@postgres:5432/vstar"
+  VSTAR_EMBED_MODEL: "jhgan/ko-sroberta-multitask"
+  VSTAR_LLM_MODEL: "claude-sonnet-4-6"
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: prediction-secret
+  namespace: vstar-mes
+type: Opaque
+data:
+  ANTHROPIC_API_KEY: "" # Add your API key in base64
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prediction-service
+  namespace: vstar-mes
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: prediction-service
+  template:
+    metadata:
+      labels:
+        app: prediction-service
+    spec:
+      containers:
+      - name: prediction-service
+        image: ghcr.io/david1005910/cosmetic_process_total/prediction-service:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+          name: http
+        envFrom:
+        - configMapRef:
+            name: prediction-config
+        - secretRef:
+            name: prediction-secret
+        volumeMounts:
+        - name: models
+          mountPath: /models
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 20
+          periodSeconds: 5
+      volumes:
+      - name: models
+        emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prediction-service
+  namespace: vstar-mes
+spec:
+  selector:
+    app: prediction-service
+  ports:
+  - port: 8000
+    targetPort: 8000
+  type: ClusterIP
