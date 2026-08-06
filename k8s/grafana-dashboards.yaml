@@ -1,0 +1,427 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  namespace: vstar-mes
+data:
+  dashboards.yml: |
+    apiVersion: 1
+    providers:
+    - name: 'vstar-dashboards'
+      orgId: 1
+      folder: 'V-STAR MES'
+      type: file
+      disableDeletion: false
+      updateIntervalSeconds: 10
+      allowUiUpdates: true
+      options:
+        path: /etc/grafana/provisioning/dashboards
+  
+  vstar-overview.json: |
+    {
+      "dashboard": {
+        "id": null,
+        "uid": "vstar-overview",
+        "title": "V-STAR MES Overview",
+        "tags": ["vstar", "mes", "overview"],
+        "timezone": "browser",
+        "schemaVersion": 30,
+        "version": 1,
+        "refresh": "5s",
+        "panels": [
+          {
+            "datasource": "Prometheus",
+            "fieldConfig": {
+              "defaults": {
+                "mappings": [],
+                "thresholds": {
+                  "mode": "absolute",
+                  "steps": [
+                    {"color": "green", "value": null},
+                    {"color": "red", "value": 80}
+                  ]
+                },
+                "unit": "percentunit"
+              }
+            },
+            "gridPos": {"h": 8, "w": 6, "x": 0, "y": 0},
+            "id": 1,
+            "options": {
+              "orientation": "auto",
+              "reduceOptions": {
+                "calcs": ["lastNotNull"],
+                "fields": "",
+                "values": false
+              },
+              "showThresholdLabels": false,
+              "showThresholdMarkers": true
+            },
+            "pluginVersion": "10.0.0",
+            "targets": [
+              {
+                "expr": "avg(rate(vstar_unit_success_total[5m]) / rate(vstar_unit_total[5m]))",
+                "refId": "A"
+              }
+            ],
+            "title": "Overall Yield",
+            "type": "gauge"
+          },
+          {
+            "datasource": "Prometheus",
+            "fieldConfig": {
+              "defaults": {
+                "mappings": [],
+                "thresholds": {
+                  "mode": "absolute",
+                  "steps": [
+                    {"color": "green", "value": null}
+                  ]
+                },
+                "unit": "ops"
+              }
+            },
+            "gridPos": {"h": 8, "w": 6, "x": 6, "y": 0},
+            "id": 2,
+            "options": {
+              "colorMode": "value",
+              "graphMode": "area",
+              "justifyMode": "auto",
+              "orientation": "auto",
+              "reduceOptions": {
+                "calcs": ["lastNotNull"],
+                "fields": "",
+                "values": false
+              },
+              "textMode": "auto"
+            },
+            "pluginVersion": "10.0.0",
+            "targets": [
+              {
+                "expr": "rate(vstar_unit_total[1m])",
+                "refId": "A"
+              }
+            ],
+            "title": "Production Rate",
+            "type": "stat"
+          },
+          {
+            "datasource": "Prometheus",
+            "fieldConfig": {
+              "defaults": {
+                "mappings": [],
+                "thresholds": {
+                  "mode": "percentage",
+                  "steps": [
+                    {"color": "red", "value": null},
+                    {"color": "yellow", "value": 95},
+                    {"color": "green", "value": 98.7}
+                  ]
+                },
+                "unit": "percent"
+              }
+            },
+            "gridPos": {"h": 8, "w": 6, "x": 12, "y": 0},
+            "id": 3,
+            "options": {
+              "orientation": "auto",
+              "reduceOptions": {
+                "calcs": ["lastNotNull"],
+                "fields": "",
+                "values": false
+              },
+              "showThresholdLabels": false,
+              "showThresholdMarkers": true
+            },
+            "pluginVersion": "10.0.0",
+            "targets": [
+              {
+                "expr": "vstar_sat_availability * 100",
+                "refId": "A"
+              }
+            ],
+            "title": "SAT Availability",
+            "type": "gauge"
+          },
+          {
+            "datasource": "Prometheus",
+            "fieldConfig": {
+              "defaults": {
+                "color": {"mode": "palette-classic"},
+                "custom": {
+                  "axisLabel": "",
+                  "axisPlacement": "auto",
+                  "barAlignment": 0,
+                  "drawStyle": "line",
+                  "fillOpacity": 10,
+                  "gradientMode": "none",
+                  "hideFrom": {
+                    "legend": false,
+                    "tooltip": false,
+                    "viz": false
+                  },
+                  "lineInterpolation": "linear",
+                  "lineWidth": 1,
+                  "pointSize": 5,
+                  "scaleDistribution": {"type": "linear"},
+                  "showPoints": "never",
+                  "spanNulls": false,
+                  "stacking": {"group": "A", "mode": "none"},
+                  "thresholdsStyle": {"mode": "off"}
+                },
+                "mappings": [],
+                "thresholds": {
+                  "mode": "absolute",
+                  "steps": [
+                    {"color": "green", "value": null}
+                  ]
+                },
+                "unit": "short"
+              }
+            },
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+            "id": 4,
+            "options": {
+              "legend": {
+                "calcs": [],
+                "displayMode": "list",
+                "placement": "bottom"
+              },
+              "tooltip": {"mode": "single"}
+            },
+            "pluginVersion": "10.0.0",
+            "targets": [
+              {
+                "expr": "rate(vstar_unit_total[5m])",
+                "legendFormat": "Total",
+                "refId": "A"
+              },
+              {
+                "expr": "rate(vstar_unit_success_total[5m])",
+                "legendFormat": "Success",
+                "refId": "B"
+              },
+              {
+                "expr": "rate(vstar_unit_reject_total[5m])",
+                "legendFormat": "Reject",
+                "refId": "C"
+              }
+            ],
+            "title": "Production Trend",
+            "type": "timeseries"
+          },
+          {
+            "datasource": "PostgreSQL",
+            "fieldConfig": {
+              "defaults": {
+                "custom": {
+                  "align": "auto",
+                  "displayMode": "auto"
+                },
+                "mappings": [],
+                "thresholds": {
+                  "mode": "absolute",
+                  "steps": [
+                    {"color": "green", "value": null}
+                  ]
+                }
+              }
+            },
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+            "id": 5,
+            "options": {
+              "showHeader": true,
+              "footer": {
+                "enablePagination": true,
+                "show": false
+              }
+            },
+            "pluginVersion": "10.0.0",
+            "targets": [
+              {
+                "format": "table",
+                "rawSql": "SELECT defect_code, COUNT(*) as count, AVG(confidence) as avg_confidence FROM predictions WHERE created_at > NOW() - INTERVAL '1 hour' AND confidence > 0.7 GROUP BY defect_code ORDER BY count DESC LIMIT 10",
+                "refId": "A"
+              }
+            ],
+            "title": "Top Predicted Defects",
+            "type": "table"
+          },
+          {
+            "datasource": "Prometheus",
+            "fieldConfig": {
+              "defaults": {
+                "color": {"mode": "thresholds"},
+                "mappings": [],
+                "max": 100,
+                "min": 0,
+                "thresholds": {
+                  "mode": "absolute",
+                  "steps": [
+                    {"color": "green", "value": null},
+                    {"color": "yellow", "value": 70},
+                    {"color": "red", "value": 90}
+                  ]
+                },
+                "unit": "percent"
+              }
+            },
+            "gridPos": {"h": 8, "w": 6, "x": 0, "y": 16},
+            "id": 6,
+            "options": {
+              "displayMode": "lcd",
+              "orientation": "horizontal",
+              "reduceOptions": {
+                "calcs": ["lastNotNull"],
+                "fields": "",
+                "values": false
+              },
+              "showUnfilled": true
+            },
+            "pluginVersion": "10.0.0",
+            "targets": [
+              {
+                "expr": "process_cpu_usage{job=\"mes-core\"} * 100",
+                "legendFormat": "MES Core",
+                "refId": "A"
+              },
+              {
+                "expr": "process_cpu_usage{job=\"edge-gateway\"} * 100",
+                "legendFormat": "Edge Gateway",
+                "refId": "B"
+              },
+              {
+                "expr": "vstar_prediction_service_cpu_usage * 100",
+                "legendFormat": "Prediction",
+                "refId": "C"
+              }
+            ],
+            "title": "Service CPU Usage",
+            "type": "bargauge"
+          },
+          {
+            "datasource": "Prometheus",
+            "fieldConfig": {
+              "defaults": {
+                "color": {"mode": "thresholds"},
+                "mappings": [],
+                "thresholds": {
+                  "mode": "absolute",
+                  "steps": [
+                    {"color": "green", "value": null},
+                    {"color": "red", "value": 500}
+                  ]
+                },
+                "unit": "ms"
+              }
+            },
+            "gridPos": {"h": 8, "w": 6, "x": 6, "y": 16},
+            "id": 7,
+            "options": {
+              "colorMode": "value",
+              "graphMode": "area",
+              "justifyMode": "auto",
+              "orientation": "auto",
+              "reduceOptions": {
+                "calcs": ["mean"],
+                "fields": "",
+                "values": false
+              },
+              "textMode": "auto"
+            },
+            "pluginVersion": "10.0.0",
+            "targets": [
+              {
+                "expr": "histogram_quantile(0.95, http_server_requests_seconds_bucket{job=\"mes-core\"})",
+                "refId": "A"
+              }
+            ],
+            "title": "API Response Time (p95)",
+            "type": "stat"
+          },
+          {
+            "datasource": "PostgreSQL",
+            "fieldConfig": {
+              "defaults": {
+                "color": {"mode": "palette-classic"},
+                "custom": {
+                  "hideFrom": {
+                    "legend": false,
+                    "tooltip": false,
+                    "viz": false
+                  }
+                },
+                "mappings": [],
+                "unit": "short"
+              }
+            },
+            "gridPos": {"h": 8, "w": 6, "x": 12, "y": 16},
+            "id": 8,
+            "options": {
+              "legend": {
+                "displayMode": "list",
+                "placement": "right",
+                "values": ["value"]
+              },
+              "pieType": "pie",
+              "reduceOptions": {
+                "calcs": ["lastNotNull"],
+                "fields": "",
+                "values": false
+              },
+              "tooltip": {"mode": "single"}
+            },
+            "pluginVersion": "10.0.0",
+            "targets": [
+              {
+                "format": "table",
+                "rawSql": "SELECT reject_reason, COUNT(*) as count FROM cartridge_units WHERE status = 'REJECT' AND created_at > NOW() - INTERVAL '24 hours' GROUP BY reject_reason",
+                "refId": "A"
+              }
+            ],
+            "title": "Reject Reasons (24h)",
+            "type": "piechart"
+          },
+          {
+            "datasource": "Prometheus",
+            "fieldConfig": {
+              "defaults": {
+                "color": {"mode": "thresholds"},
+                "mappings": [],
+                "thresholds": {
+                  "mode": "absolute",
+                  "steps": [
+                    {"color": "green", "value": null},
+                    {"color": "red", "value": 1}
+                  ]
+                },
+                "unit": "short"
+              }
+            },
+            "gridPos": {"h": 8, "w": 6, "x": 18, "y": 16},
+            "id": 9,
+            "options": {
+              "colorMode": "background",
+              "graphMode": "none",
+              "justifyMode": "center",
+              "orientation": "auto",
+              "reduceOptions": {
+                "calcs": ["sum"],
+                "fields": "",
+                "values": false
+              },
+              "textMode": "auto"
+            },
+            "pluginVersion": "10.0.0",
+            "targets": [
+              {
+                "expr": "sum(increase(vstar_alarms_total[24h]))",
+                "refId": "A"
+              }
+            ],
+            "title": "Alarms (24h)",
+            "type": "stat"
+          }
+        ]
+      },
+      "overwrite": true
+    }

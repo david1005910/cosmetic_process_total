@@ -74,11 +74,14 @@ pids
 spill/
 
 # Database
-*.sql
+# NOT *.sql — that swallowed db/migrations/, so schema changes silently never
+# reached the repository and a fresh clone came up with a half-applied schema.
+# Only local dumps are excluded.
+backup_*.sql
+*.dump
 *.sqlite
 *.sqlite3
 *.db
-backup_*.sql
 
 # Docker
 docker-compose.override.yml

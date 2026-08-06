@@ -1,0 +1,63 @@
+# V-STAR Edge Gateway (L1) — OPC UA collection
+#
+# Every value here is overridable by environment variable, because switching
+# from the simulator to real equipment must be a configuration change and not a
+# code change.
+
+spring:
+  application:
+    name: vstar-edge-gateway
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # Snapshots are Map<String,Object>; the default StringSerializer cannot
+      # serialize them and would fail at runtime on the first index pulse.
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      # acks=all so a "published" result actually means the broker durably took
+      # it — that boolean is what decides whether the record is also spilled.
+      acks: all
+      retries: 3
+      properties:
+        spring.json.add.type.headers: false
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+        max.block.ms: 5000
+
+opcua:
+  endpoint: ${OPCUA_ENDPOINT:opc.tcp://plc-simulator:4840/vstar/}
+  security: ${OPCUA_SECURITY:None}
+  user: ${OPCUA_USER:}
+  password: ${OPCUA_PASSWORD:}
+  application-name: V-STAR Edge Gateway
+  request-timeout-ms: 10000
+
+# Persistent volume, mandatory. Unsent measurements live here while Kafka or the
+# database is unreachable, and are pushed in on recovery (Principle II).
+spill:
+  dir: ${SPILL_DIR:/var/spill}
+
+server:
+  port: 8081
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+
+logging:
+  level:
+    kr.bruin.vstar.edge: ${LOG_LEVEL:INFO}
+    org.eclipse.milo: WARN

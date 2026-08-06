@@ -6,8 +6,11 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Slf4j
 @Component
@@ -21,43 +24,57 @@ public class TagPublisher {
     private static final String TOPIC_EVENTS = "vstar.events";
     private static final String TOPIC_ALARMS = "vstar.alarms";
     
+    /**
+     * How long to wait for a broker acknowledgement before treating the send as
+     * failed and letting the caller spill it.
+     *
+     * Bounded deliberately: the collector must not stall behind an unreachable
+     * broker, because the equipment keeps indexing regardless. One takt is
+     * 5.4 s, so a few seconds is the whole budget.
+     */
+    private static final Duration SEND_TIMEOUT = Duration.ofSeconds(5);
+
+    /**
+     * Publishes a unit snapshot and reports whether the broker actually took it.
+     *
+     * The return value has to reflect the real outcome, not merely that a send
+     * was queued. The caller spills to local disk when this returns false, and
+     * that fallback is the physical implementation of Principle II — equipment
+     * availability first, measurements survive an upstream outage. A method that
+     * always returned true would make the spill buffer unreachable and quietly
+     * discard every measurement taken while Kafka was down.
+     */
     public boolean publishUnitSnapshot(Map<String, Object> snapshot) {
-        try {
-            String unitId = (String) snapshot.get("unit_id");
-            CompletableFuture<SendResult<String, Map<String, Object>>> future = 
-                kafkaTemplate.send(TOPIC_UNIT_SNAPSHOT, unitId, snapshot);
-            
-            future.whenComplete((result, ex) -> {
-                if (ex == null) {
-                    log.debug("Published unit snapshot for: {}", unitId);
-                } else {
-                    log.error("Failed to publish unit snapshot", ex);
-                }
-            });
-            
-            return true;
-        } catch (Exception e) {
-            log.error("Error publishing unit snapshot", e);
-            return false;
-        }
+        String unitId = (String) snapshot.get("unit_id");
+        return send(TOPIC_UNIT_SNAPSHOT, unitId, snapshot, "unit snapshot " + unitId);
     }
-    
+
     public boolean publishPollData(Map<String, Object> data) {
+        return send(TOPIC_TAG_SAMPLES, null, data, "poll data");
+    }
+
+    private boolean send(String topic, String key, Map<String, Object> payload, String description) {
         try {
-            CompletableFuture<SendResult<String, Map<String, Object>>> future = 
-                kafkaTemplate.send(TOPIC_TAG_SAMPLES, data);
-            
-            future.whenComplete((result, ex) -> {
-                if (ex == null) {
-                    log.debug("Published poll data");
-                } else {
-                    log.error("Failed to publish poll data", ex);
-                }
-            });
-            
+            CompletableFuture<SendResult<String, Map<String, Object>>> future =
+                key == null
+                    ? kafkaTemplate.send(topic, payload)
+                    : kafkaTemplate.send(topic, key, payload);
+
+            future.get(SEND_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            log.debug("Published {} to {}", description, topic);
             return true;
+
+        } catch (TimeoutException e) {
+            log.warn("Timed out publishing {} to {} after {}s — will spill",
+                description, topic, SEND_TIMEOUT.toSeconds());
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("Interrupted publishing {} to {} — will spill", description, topic);
+            return false;
         } catch (Exception e) {
-            log.error("Error publishing poll data", e);
+            log.warn("Failed to publish {} to {} ({}) — will spill",
+                description, topic, e.getMessage());
             return false;
         }
     }

@@ -10,6 +10,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 
 @Slf4j
 @Component
@@ -42,47 +43,83 @@ public class LocalSpillBuffer {
         }
     }
     
-    public List<Map<String, Object>> drain(int limit) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        
+    /**
+     * Replays spilled records through {@code republisher}, deleting each file
+     * only once its record has been accepted.
+     *
+     * Delete-after-confirm is the whole point. Reading a record and removing it
+     * before knowing whether it landed turns a still-unreachable broker into
+     * permanent measurement loss — the failure this buffer exists to prevent.
+     * A record that fails to republish stays on disk for the next cycle, and
+     * the drain stops there rather than hammering a broker that is evidently
+     * still down.
+     *
+     * Replay order is oldest-first: file names carry their creation millis, so
+     * sorting by name restores chronological order that the directory stream
+     * does not guarantee.
+     *
+     * @return how many records were successfully republished
+     */
+    public int drain(int limit, Predicate<Map<String, Object>> republisher) {
+        int republished = 0;
+
         try {
             Path spillPath = Paths.get(spillDir);
             if (!Files.exists(spillPath)) {
-                return result;
+                return 0;
             }
-            
+
+            List<Path> files = new ArrayList<>();
             try (DirectoryStream<Path> stream = Files.newDirectoryStream(spillPath, "spill_*.json")) {
-                int count = 0;
-                List<Path> processedFiles = new ArrayList<>();
-                
                 for (Path file : stream) {
-                    if (count >= limit) break;
-                    
-                    try {
-                        Map<String, Object> data = objectMapper.readValue(file.toFile(), Map.class);
-                        result.add(data);
-                        processedFiles.add(file);
-                        count++;
-                    } catch (IOException e) {
-                        log.warn("Failed to read spill file: {}", file, e);
-                        Files.deleteIfExists(file);
-                    }
+                    files.add(file);
                 }
-                
-                for (Path file : processedFiles) {
-                    Files.deleteIfExists(file);
-                }
-                
-                if (result.size() > 0) {
-                    log.info("Drained {} records from spill buffer", result.size());
-                }
-                
             }
+            files.sort(Comparator.comparing(p -> p.getFileName().toString()));
+
+            for (Path file : files) {
+                if (republished >= limit) {
+                    break;
+                }
+
+                Map<String, Object> data;
+                try {
+                    data = objectMapper.readValue(file.toFile(), Map.class);
+                } catch (IOException e) {
+                    // Unreadable content cannot be republished and will never
+                    // become readable. Log loudly and drop it — measurement loss
+                    // is never a debug-level event.
+                    log.error("Discarding unreadable spill file {}: {}", file, e.getMessage());
+                    Files.deleteIfExists(file);
+                    continue;
+                }
+
+                boolean accepted;
+                try {
+                    accepted = republisher.test(data);
+                } catch (Exception e) {
+                    log.warn("Republish threw for spill file {}: {}", file, e.getMessage());
+                    accepted = false;
+                }
+
+                if (!accepted) {
+                    log.warn("Republish still failing; leaving {} record(s) on disk", files.size() - republished);
+                    break;
+                }
+
+                Files.deleteIfExists(file);
+                republished++;
+            }
+
+            if (republished > 0) {
+                log.info("Drained {} record(s) from spill buffer", republished);
+            }
+
         } catch (IOException e) {
             log.error("Failed to drain spill buffer", e);
         }
-        
-        return result;
+
+        return republished;
     }
     
     public boolean hasData() {

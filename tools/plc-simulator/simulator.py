@@ -95,77 +95,95 @@ class PlcSimulator:
         asyncio.create_task(self.update_loop())
         asyncio.create_task(self.scenario_processor())
     
+    async def _add_tag(self, parent, idx, key, browse_name, value, vartype):
+        """Create a variable whose NodeId matches the tag catalog exactly.
+
+        The catalog is the interface contract with the control-panel vendor:
+        every tag is addressed as ns=<idx>;s=<KEY>. Letting the server assign
+        numeric NodeIds instead would make this simulator a poor stand-in for
+        real equipment — the edge gateway resolves nodes by the contracted
+        string id, and against auto-numbered nodes every subscription comes back
+        Bad_NodeIdUnknown. The failure is silent: items are "created", no values
+        ever arrive, and an idle line looks exactly the same.
+        """
+        node = await parent.add_variable(
+            ua.NodeId(key, idx), browse_name, value, vartype)
+        self.nodes[key] = node
+        return node
+
     async def create_tags(self, parent, idx):
         """Create OPC UA tags based on TagCatalog"""
-        
+
         # Line-level tags
         line = await parent.add_object(idx, "LINE")
-        self.nodes['LINE.IndexDoneTrigger'] = await line.add_variable(
-            idx, "IndexDoneTrigger", False, ua.VariantType.Boolean)
-        self.nodes['LINE.CurrentTactMs'] = await line.add_variable(
-            idx, "CurrentTactMs", self.tact_time_ms, ua.VariantType.Int32)
-        self.nodes['LINE.UnitsProduced'] = await line.add_variable(
-            idx, "UnitsProduced", 0, ua.VariantType.Int32)
-        
+        await self._add_tag(line, idx, 'LINE.IndexDoneTrigger',
+                            "IndexDoneTrigger", False, ua.VariantType.Boolean)
+        await self._add_tag(line, idx, 'LINE.CurrentTactMs',
+                            "CurrentTactMs", self.tact_time_ms, ua.VariantType.Int32)
+        await self._add_tag(line, idx, 'LINE.UnitsProduced',
+                            "UnitsProduced", 0, ua.VariantType.Int32)
+
         # Unit tracking
         unit = await parent.add_object(idx, "UNIT")
-        self.nodes['UNIT.CurrentId'] = await unit.add_variable(
-            idx, "CurrentId", "", ua.VariantType.String)
-        self.nodes['UNIT.ShiftRegister'] = await unit.add_variable(
-            idx, "ShiftRegister", "", ua.VariantType.String)
-        
+        await self._add_tag(unit, idx, 'UNIT.CurrentId',
+                            "CurrentId", "", ua.VariantType.String)
+        await self._add_tag(unit, idx, 'UNIT.ShiftRegister',
+                            "ShiftRegister", "", ua.VariantType.String)
+
         # Station tags
         for station_id in ['ST01', 'ST02', 'ST03', 'ST04', 'ST05', 'ST06', 'ST07']:
             station = await parent.add_object(idx, station_id)
-            
+
             if station_id == 'ST01':
-                self.nodes[f'{station_id}.UnitPresent'] = await station.add_variable(
-                    idx, "UnitPresent", False, ua.VariantType.Boolean)
-            
+                await self._add_tag(station, idx, f'{station_id}.UnitPresent',
+                                    "UnitPresent", False, ua.VariantType.Boolean)
+
             elif station_id == 'ST02':
-                self.nodes[f'{station_id}.InsertForce'] = await station.add_variable(
-                    idx, "InsertForce", 0.0, ua.VariantType.Double)
-                self.nodes[f'{station_id}.CurveBuffer'] = await station.add_variable(
-                    idx, "CurveBuffer", [], ua.VariantType.Double)
-            
+                await self._add_tag(station, idx, f'{station_id}.InsertForce',
+                                    "InsertForce", 0.0, ua.VariantType.Double)
+                await self._add_tag(station, idx, f'{station_id}.CurveBuffer',
+                                    "CurveBuffer", [], ua.VariantType.Double)
+
             elif station_id == 'ST03':
-                self.nodes[f'{station_id}.CapPresent'] = await station.add_variable(
-                    idx, "CapPresent", False, ua.VariantType.Boolean)
+                await self._add_tag(station, idx, f'{station_id}.CapPresent',
+                                    "CapPresent", False, ua.VariantType.Boolean)
                 for i in range(1, 4):
-                    self.nodes[f'{station_id}.Feeder{i}FeedRate'] = await station.add_variable(
-                        idx, f"Feeder{i}FeedRate", 95.0, ua.VariantType.Double)
-            
+                    await self._add_tag(station, idx, f'{station_id}.Feeder{i}FeedRate',
+                                        f"Feeder{i}FeedRate", 95.0, ua.VariantType.Double)
+
             elif station_id == 'ST04':
-                self.nodes[f'{station_id}.PlasmaPower'] = await station.add_variable(
-                    idx, "PlasmaPower", 0, ua.VariantType.Int32)
-                self.nodes[f'{station_id}.PlasmaDuration'] = await station.add_variable(
-                    idx, "PlasmaDuration", 0, ua.VariantType.Int32)
-                self.nodes[f'{station_id}.ExitTimestamp'] = await station.add_variable(
-                    idx, "ExitTimestamp", "", ua.VariantType.String)
-            
+                await self._add_tag(station, idx, f'{station_id}.PlasmaPower',
+                                    "PlasmaPower", 0, ua.VariantType.Int32)
+                await self._add_tag(station, idx, f'{station_id}.PlasmaDuration',
+                                    "PlasmaDuration", 0, ua.VariantType.Int32)
+                await self._add_tag(station, idx, f'{station_id}.ExitTimestamp',
+                                    "ExitTimestamp", "", ua.VariantType.String)
+
             elif station_id == 'ST05':
-                self.nodes[f'{station_id}.EntryTimestamp'] = await station.add_variable(
-                    idx, "EntryTimestamp", "", ua.VariantType.String)
+                await self._add_tag(station, idx, f'{station_id}.EntryTimestamp',
+                                    "EntryTimestamp", "", ua.VariantType.String)
+                await self._add_tag(station, idx, f'{station_id}.ActiveChannel',
+                                    "ActiveChannel", 1, ua.VariantType.Int32)
                 for ch in range(1, 6):
-                    self.nodes[f'{station_id}.Ch{ch}.PumpVolume'] = await station.add_variable(
-                        idx, f"Ch{ch}.PumpVolume", 0.0, ua.VariantType.Double)
-                    self.nodes[f'{station_id}.Ch{ch}.VisionVolume'] = await station.add_variable(
-                        idx, f"Ch{ch}.VisionVolume", 0.0, ua.VariantType.Double)
-                self.nodes[f'{station_id}.SolutionTemp'] = await station.add_variable(
-                    idx, "SolutionTemp", 22.0, ua.VariantType.Double)
-            
+                    await self._add_tag(station, idx, f'{station_id}.Ch{ch}.PumpVolume',
+                                        f"Ch{ch}.PumpVolume", 0.0, ua.VariantType.Double)
+                    await self._add_tag(station, idx, f'{station_id}.Ch{ch}.VisionVolume',
+                                        f"Ch{ch}.VisionVolume", 0.0, ua.VariantType.Double)
+                await self._add_tag(station, idx, f'{station_id}.SolutionTemp',
+                                    "SolutionTemp", 22.0, ua.VariantType.Double)
+
             elif station_id == 'ST06':
-                self.nodes[f'{station_id}.CappingTorque'] = await station.add_variable(
-                    idx, "CappingTorque", 0.0, ua.VariantType.Double)
-                self.nodes[f'{station_id}.CappingResult'] = await station.add_variable(
-                    idx, "CappingResult", False, ua.VariantType.Boolean)
-            
+                await self._add_tag(station, idx, f'{station_id}.CappingTorque',
+                                    "CappingTorque", 0.0, ua.VariantType.Double)
+                await self._add_tag(station, idx, f'{station_id}.CappingResult',
+                                    "CappingResult", False, ua.VariantType.Boolean)
+
             elif station_id == 'ST07':
-                self.nodes[f'{station_id}.VisionResult'] = await station.add_variable(
-                    idx, "VisionResult", False, ua.VariantType.Boolean)
-                self.nodes[f'{station_id}.RejectCode'] = await station.add_variable(
-                    idx, "RejectCode", "", ua.VariantType.String)
-        
+                await self._add_tag(station, idx, f'{station_id}.VisionResult',
+                                    "VisionResult", False, ua.VariantType.Boolean)
+                await self._add_tag(station, idx, f'{station_id}.RejectCode',
+                                    "RejectCode", "", ua.VariantType.String)
+
         # Make nodes writable for simulation
         for node in self.nodes.values():
             await node.set_writable()
@@ -187,7 +205,7 @@ class PlcSimulator:
                 # Increment production count
                 self.production_state['units_produced'] += 1
                 await self.nodes['LINE.UnitsProduced'].write_value(
-                    self.production_state['units_produced'])
+                    self.production_state['units_produced'], ua.VariantType.Int32)
                 
                 # Wait for tact time
                 await asyncio.sleep(self.tact_time_ms / 1000)
@@ -279,8 +297,8 @@ class PlcSimulator:
         power = random.randint(180, 220)
         duration = random.randint(800, 1200)
         
-        await self.nodes[f'{station_id}.PlasmaPower'].write_value(power)
-        await self.nodes[f'{station_id}.PlasmaDuration'].write_value(duration)
+        await self.nodes[f'{station_id}.PlasmaPower'].write_value(power, ua.VariantType.Int32)
+        await self.nodes[f'{station_id}.PlasmaDuration'].write_value(duration, ua.VariantType.Int32)
         
         # Set exit timestamp
         exit_time = datetime.utcnow().isoformat() + 'Z'
@@ -306,16 +324,29 @@ class PlcSimulator:
             if 'downstream_stop' in [s['type'] for s in self.production_state['scenarios']]:
                 delay_ms += 180000  # Add 3 minutes
         
+        # Which lane this unit is on. A cartridge passes through exactly one of
+        # the five channels, and only the PLC knows which — the upper software
+        # cannot infer it from the volumes, since all five nozzles fire on every
+        # index. Without this tag published, channel attribution is a guess and
+        # per-channel SPC collapses onto whichever channel happens to be read
+        # first.
+        active_channel = (self.production_state['units_produced'] % 5) + 1
+        await self.nodes[f'{station_id}.ActiveChannel'].write_value(
+            active_channel, ua.VariantType.Int32)
+
         # Simulate 5 channels
         for ch in range(1, 6):
             pump_ml = random.uniform(9.8, 10.2)
             vision_ml = pump_ml + random.uniform(-0.1, 0.1)
-            
-            # Apply drift scenario
-            if 'dispense_drift' in [s['type'] for s in self.production_state['scenarios']]:
-                drift = self.production_state['scenarios'][0].get('drift', 0)
-                pump_ml += drift
-            
+
+            # Apply drift scenario — only to the channel it names. Applying it to
+            # every channel would make the fault indistinguishable from a
+            # line-wide shift, and channel-independent drift is precisely what
+            # the per-channel control charts exist to catch.
+            for sc in self.production_state['scenarios']:
+                if sc['type'] == 'dispense_drift' and sc.get('channel', 3) == ch:
+                    pump_ml += sc.get('drift', 0)
+
             await self.nodes[f'{station_id}.Ch{ch}.PumpVolume'].write_value(pump_ml)
             await self.nodes[f'{station_id}.Ch{ch}.VisionVolume'].write_value(vision_ml)
         
@@ -346,9 +377,20 @@ class PlcSimulator:
         await asyncio.sleep(0.4)
     
     async def trigger_index_done(self):
-        """Trigger index done signal"""
+        """Trigger index done signal.
+
+        The pulse must stay high for several OPC UA sampling intervals or the
+        subscription will not see it at all. At a 50 ms sampling interval a 50 ms
+        pulse sits right on the Nyquist limit and is missed in practice, which
+        silently kills unit-level collection: no rising edge, no snapshot, no
+        genealogy. 250 ms gives the collector five sampling opportunities.
+
+        This is an interface requirement, not a simulator detail — the control
+        panel must guarantee a minimum hold time for LINE.IndexDoneTrigger, and
+        that minimum belongs in the tag specification.
+        """
         await self.nodes['LINE.IndexDoneTrigger'].write_value(True)
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.25)
         await self.nodes['LINE.IndexDoneTrigger'].write_value(False)
     
     async def update_loop(self):
@@ -356,7 +398,7 @@ class PlcSimulator:
         while True:
             # Update current tact time
             current_tact = self.tact_time_ms + random.randint(-100, 100)
-            await self.nodes['LINE.CurrentTactMs'].write_value(current_tact)
+            await self.nodes['LINE.CurrentTactMs'].write_value(current_tact, ua.VariantType.Int32)
             
             await asyncio.sleep(5)
     

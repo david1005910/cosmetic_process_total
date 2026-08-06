@@ -5,6 +5,7 @@ FastAPI-based prediction and RAG service for cosmetic manufacturing
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.responses import StreamingResponse
+from fastapi.openapi.utils import get_openapi
 from contextlib import asynccontextmanager
 import asyncio
 import json
@@ -71,9 +72,30 @@ async def lifespan(app: FastAPI):
     
 app = FastAPI(
     title="V-STAR Prediction Service",
+    description="AI-powered predictive maintenance and quality assurance for cosmetic cartridge assembly",
     version="1.0.0",
-    lifespan=lifespan
+    lifespan=lifespan,
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/openapi.json"
 )
+
+def custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    openapi_schema = get_openapi(
+        title="V-STAR Prediction Service API",
+        version="1.0.0",
+        description="Machine learning predictions for cosmetic manufacturing processes",
+        routes=app.routes,
+    )
+    openapi_schema["info"]["x-logo"] = {
+        "url": "https://vstar.bruin.kr/logo.png"
+    }
+    app.openapi_schema = openapi_schema
+    return app.openapi_schema
+
+app.openapi = custom_openapi
 
 async def prediction_loop():
     """Main prediction cycle - runs every 30 seconds"""

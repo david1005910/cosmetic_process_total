@@ -1,0 +1,128 @@
+# V-STAR MES Core (L2) — unit assembly, genealogy, SPC, SAT
+#
+# The SAT and wettability blocks are configuration on purpose. Constitution VIII
+# requires the judgment formula to live outside the code so that a calibration
+# result does not need a redeploy, and so that every judgment can state which
+# settings produced it.
+
+spring:
+  application:
+    name: vstar-mes-core
+
+  datasource:
+    # stringtype=unspecified lets PostgreSQL resolve a text-bound parameter
+    # against the target column type. Without it every jsonb column write fails
+    # with "column is of type jsonb but expression is of type character varying",
+    # because the driver binds JSON as varchar and PostgreSQL performs no
+    # implicit cast into jsonb.
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/vstar}?stringtype=unspecified
+    username: ${SPRING_DATASOURCE_USERNAME:vstar}
+    password: ${SPRING_DATASOURCE_PASSWORD:vstar}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 10000
+
+  jpa:
+    # ★ The schema is owned by db/migrations/V1__init.sql, never by Hibernate.
+    # Anything other than validate/none lets Hibernate rewrite tables and would
+    # drop the TimescaleDB hypertables and the append-only DO INSTEAD NOTHING
+    # rules that enforce Constitution III at the database.
+    hibernate:
+      ddl-auto: ${JPA_DDL_AUTO:validate}
+    open-in-view: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        jdbc:
+          time_zone: UTC
+    show-sql: false
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      group-id: ${KAFKA_GROUP_ID:mes-core}
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # UnitAssembler receives Map<String,Object>; the default StringDeserializer
+      # would hand it a String and every snapshot would be dropped.
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "*"
+        spring.json.value.default.type: java.util.HashMap
+        spring.json.use.type.headers: false
+    listener:
+      # Offsets are committed only after the listener returns normally. An
+      # assembly failure must not silently advance past a measurement — losing a
+      # measurement is worse than reprocessing one, and reprocessing is harmless
+      # because assembly is idempotent per (unit_id, station).
+      ack-mode: record
+
+server:
+  port: 8080
+
+# SAT criteria. Contractually open (NC-2..NC-5): what 98.7 % measures, the
+# measurement window, the warm-up exclusion and which downtime categories come
+# out of the denominator all have to be agreed in writing. They are settings
+# here so that agreement is a configuration change, and every judgment snapshot
+# records the values that were live.
+sat:
+  threshold:
+    pct: ${SAT_THRESHOLD_PCT:98.7}
+    applies-to: ${SAT_THRESHOLD_APPLIES_TO:AVAILABILITY}
+  warmup:
+    exclude:
+      minutes: ${SAT_WARMUP_EXCLUDE_MINUTES:30}
+  exclude:
+    categories: ${SAT_EXCLUDE_CATEGORIES:UTILITY,CHANGEOVER,PM}
+  contract:
+    # 6.0 s x 600 ea = exactly 3600 s, i.e. zero margin. At 92 % availability the
+    # required takt is 5.52 s, which is why the design value is 5400 ms.
+    tact-ms: ${SAT_CONTRACT_TACT_MS:5400}
+    target-ea-per-hr: ${SAT_CONTRACT_TARGET_EA_PER_HR:600}
+
+# Plasma wettability model: theta(t) = theta_inf - (theta_inf - theta_0) * exp(-t/tau)
+# with theta_0 = a - b * ln(1 + dose/c).
+#
+# These are provisional literature values, not measured ones. They must be
+# re-fitted against the actual vessel material and solution once those are
+# available (open item NC-8) — GET /validate/wettability regresses estimated
+# theta against the real pump-vision gap and the threshold is read off that line.
+wettability:
+  theta:
+    infinity: ${WETTABILITY_THETA_INFINITY:65.0}
+  # Milliseconds. The unit is in the value's meaning everywhere: elapsed time is
+  # measured in ms (plasma_to_dispense_ms), so tau is too.
+  tau: ${WETTABILITY_TAU:3600000}
+  dose:
+    a: ${WETTABILITY_DOSE_A:55.0}
+    b: ${WETTABILITY_DOSE_B:8.0}
+    c: ${WETTABILITY_DOSE_C:100.0}
+  threshold:
+    angle: ${WETTABILITY_THRESHOLD_ANGLE:50.0}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    kr.bruin.vstar.mes: ${LOG_LEVEL:INFO}
